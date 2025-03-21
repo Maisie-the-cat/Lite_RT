@@ -35,3 +35,18 @@ cc_library(
         "@com_google_absl//absl/strings:string_view",
     ],
 )
+
+cc_library(
+    name = "accelerator_implementation_helper",
+    hdrs = ["accelerator_implementation_helper.h"],
+    deps = [
+        "//tflite/experimental/litert/c:litert_accelerator",
+        "//tflite/experimental/litert/c:litert_accelerator_compilation_options",
+        "//tflite/experimental/litert/c:litert_accelerator_registration",
+        "//tflite/experimental/litert/c:litert_common",
+        "//tflite/experimental/litert/cc:litert_expected",
+        "//tflite/experimental/litert/cc:litert_macros",
+        "//tflite/experimental/litert/runtime:accelerator_model_compilation_data",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
