@@ -14,4 +14,4 @@
 # ==============================================================================
 """Vendor backends for LiteRt."""
 
-from ai_edge_litert.aot.vendors.qualcomm import qualcomm_backend as _
+from litert.python.aot.vendors.qualcomm import qualcomm_backend as _
