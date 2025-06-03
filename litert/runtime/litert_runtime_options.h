@@ -15,9 +15,14 @@
 #ifndef THIRD_PARTY_ODML_LITERT_LITERT_RUNTIME_LITERT_RUNTIME_OPTIONS_H_
 #define THIRD_PARTY_ODML_LITERT_LITERT_RUNTIME_LITERT_RUNTIME_OPTIONS_H_
 
+// Internal LiteRt runtime options struct. This data structure is used to
+// pass runtime options to the interpreter and will be used in the framework
+// code.
 struct LiteRtRuntimeOptionsT {
   // If true, the interpreter will inline composite ops.
   bool shlo_composite_inlining = false;
+
+  static const char* Identifier() { return "runtime"; }
 };
 
 #endif  // THIRD_PARTY_ODML_LITERT_LITERT_RUNTIME_LITERT_RUNTIME_OPTIONS_H_
