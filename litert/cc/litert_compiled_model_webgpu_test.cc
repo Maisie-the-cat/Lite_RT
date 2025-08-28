@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <any>
 #include <cstdint>
 #include <cstring>
+#include <tuple>
 #include <utility>
 
 #include <gmock/gmock.h>
@@ -44,20 +44,25 @@ using testing::Pointwise;
 namespace litert {
 namespace {
 
-Expected<Options> CreateGpuOptions(bool no_immutable_external_tensors_mode) {
-  LITERT_ASSIGN_OR_RETURN(auto gpu_options, GpuOptions::Create());
+using TestParams =
+    std::tuple<bool, LiteRtDelegatePrecision, LiteRtDelegateBufferStorageType>;
 
-  LITERT_RETURN_IF_ERROR(gpu_options.EnableNoExternalTensorsMode(
-      no_immutable_external_tensors_mode));
+Expected<Options> CreateGpuOptions(const TestParams& params) {
+  LITERT_ASSIGN_OR_RETURN(auto gpu_options, GpuOptions::Create());
+  LITERT_RETURN_IF_ERROR(
+      gpu_options.EnableNoExternalTensorsMode(std::get<0>(params)));
+  LITERT_RETURN_IF_ERROR(gpu_options.SetDelegatePrecision(std::get<1>(params)));
+  LITERT_RETURN_IF_ERROR(gpu_options.SetBufferStorageType(std::get<2>(params)));
+
   LITERT_ASSIGN_OR_RETURN(litert::Options options, Options::Create());
   options.SetHardwareAccelerators(kLiteRtHwAcceleratorGpu);
   options.AddOpaqueOptions(std::move(gpu_options));
   return std::move(options);
 }
 
-class CompiledModelWebGpuTest : public ::testing::TestWithParam<bool> {};
+class ParameterizedTest : public ::testing::TestWithParam<TestParams> {};
 
-TEST_P(CompiledModelWebGpuTest, Basic) {
+TEST_P(ParameterizedTest, Basic) {
   // To workaround the memory leak in Nvidia's driver
   absl::LeakCheckDisabler disable_leak_check;
 
@@ -68,8 +73,7 @@ TEST_P(CompiledModelWebGpuTest, Basic) {
   auto env = litert::Environment::Create({});
   ASSERT_TRUE(env);
 
-  LITERT_ASSERT_OK_AND_ASSIGN(
-      auto options, CreateGpuOptions(CompiledModelWebGpuTest::GetParam()));
+  LITERT_ASSERT_OK_AND_ASSIGN(auto options, CreateGpuOptions(GetParam()));
   LITERT_ASSERT_OK_AND_ASSIGN(auto compiled_model,
                               CompiledModel::Create(*env, model, options));
 
@@ -118,10 +122,24 @@ TEST_P(CompiledModelWebGpuTest, Basic) {
   }
 }
 
+INSTANTIATE_TEST_SUITE_P(
+    CompiledModelWebGpuTest, ParameterizedTest,
+    ::testing::Combine(::testing::ValuesIn<bool>({false, true}),
+                       ::testing::ValuesIn<LiteRtDelegatePrecision>({
+                           kLiteRtDelegatePrecisionDefault,
+                           kLiteRtDelegatePrecisionFp16,
+                           kLiteRtDelegatePrecisionFp32,
+                       }),
+                       ::testing::ValuesIn<LiteRtDelegateBufferStorageType>({
+                           kLiteRtDelegateBufferStorageTypeDefault,
+                           kLiteRtDelegateBufferStorageTypeBuffer,
+                           kLiteRtDelegateBufferStorageTypeTexture2D,
+                       })));
+
 typedef struct WGPUDeviceImpl* WGPUDevice;
 typedef struct WGPUQueueImpl* WGPUQueue;
 
-TEST_P(CompiledModelWebGpuTest, GpuEnvironment) {
+TEST(CompiledModelWebGpuTest, GpuEnvironment) {
   // To workaround the memory leak in Nvidia's driver
   absl::LeakCheckDisabler disable_leak_check;
 
@@ -133,7 +151,9 @@ TEST_P(CompiledModelWebGpuTest, GpuEnvironment) {
   ASSERT_TRUE(env_1);
 
   LITERT_ASSERT_OK_AND_ASSIGN(
-      auto options_1, CreateGpuOptions(CompiledModelWebGpuTest::GetParam()));
+      auto options_1,
+      CreateGpuOptions({false, kLiteRtDelegatePrecisionDefault,
+                        kLiteRtDelegateBufferStorageTypeDefault}));
   LITERT_ASSERT_OK_AND_ASSIGN(auto compiled_model_1,
                               CompiledModel::Create(*env_1, model, options_1));
   LITERT_ASSERT_OK_AND_ASSIGN(auto env_options_1, env_1->GetOptions());
@@ -142,13 +162,13 @@ TEST_P(CompiledModelWebGpuTest, GpuEnvironment) {
       env_options_1.GetOption(kLiteRtEnvOptionTagWebGpuDevice));
   ABSL_LOG(INFO) << "WebGPU device id: "
                  << reinterpret_cast<WGPUDevice>(
-                        std::any_cast<int64_t>(wegpu_device_id_1));
+                        std::get<int64_t>(wegpu_device_id_1));
   LITERT_ASSERT_OK_AND_ASSIGN(
       auto wegpu_command_queue_1,
       env_options_1.GetOption(kLiteRtEnvOptionTagWebGpuQueue));
   ABSL_LOG(INFO) << "WebGPU command queue: "
                  << reinterpret_cast<WGPUQueue>(
-                        std::any_cast<int64_t>(wegpu_command_queue_1));
+                        std::get<int64_t>(wegpu_command_queue_1));
 
   // Check if the 2nd LiteRT environment can get the same WebGPU device and
   // command queue.
@@ -156,24 +176,23 @@ TEST_P(CompiledModelWebGpuTest, GpuEnvironment) {
   ASSERT_TRUE(env_2);
 
   LITERT_ASSERT_OK_AND_ASSIGN(
-      auto options_2, CreateGpuOptions(CompiledModelWebGpuTest::GetParam()));
+      auto options_2,
+      CreateGpuOptions({true, kLiteRtDelegatePrecisionFp32,
+                        kLiteRtDelegateBufferStorageTypeTexture2D}));
   LITERT_ASSERT_OK_AND_ASSIGN(auto compiled_model_2,
                               CompiledModel::Create(*env_2, model, options_2));
   LITERT_ASSERT_OK_AND_ASSIGN(auto env_options_2, env_2->GetOptions());
   LITERT_ASSERT_OK_AND_ASSIGN(
       auto wegpu_device_id_2,
       env_options_2.GetOption(kLiteRtEnvOptionTagWebGpuDevice));
-  EXPECT_EQ(std::any_cast<int64_t>(wegpu_device_id_1),
-            std::any_cast<int64_t>(wegpu_device_id_2));
+  EXPECT_EQ(std::get<int64_t>(wegpu_device_id_1),
+            std::get<int64_t>(wegpu_device_id_2));
   LITERT_ASSERT_OK_AND_ASSIGN(
       auto wegpu_command_queue_2,
       env_options_2.GetOption(kLiteRtEnvOptionTagWebGpuQueue));
-  EXPECT_EQ(std::any_cast<int64_t>(wegpu_command_queue_1),
-            std::any_cast<int64_t>(wegpu_command_queue_2));
+  EXPECT_EQ(std::get<int64_t>(wegpu_command_queue_1),
+            std::get<int64_t>(wegpu_command_queue_2));
 }
-
-INSTANTIATE_TEST_SUITE_P(CompiledModelWebGpuTest, CompiledModelWebGpuTest,
-                         ::testing::Values(false, true));
 
 }  // namespace
 }  // namespace litert
