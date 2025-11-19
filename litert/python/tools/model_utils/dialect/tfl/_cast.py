@@ -16,6 +16,7 @@
 from xdsl import irdl
 
 from litert.python.tools.model_utils import core
+from litert.python.tools.model_utils.dialect import mlir
 
 from . import _utils
 
@@ -42,11 +43,18 @@ class CastOp(core.MlirOpBase):
   def __init__(
       self,
       input: SSAValue | core.MlirOpBase,
-      result_type: core.MlirTypeBase,
+      result_type: core.MlirTypeBase | str,
       *,
       location=None,
   ):
     input_val = SSAValue.get(input)
+    if isinstance(result_type, str):
+      assert isinstance(input_val.type, mlir.RankedTensorType)
+      result_type = mlir.RankedTensorType(
+          input_val.type.shape,
+          result_type,
+      )
+
     super().__init__(
         operands=[input_val],
         result_types=[result_type],
