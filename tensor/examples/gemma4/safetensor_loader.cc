@@ -41,7 +41,6 @@ limitations under the License.
 #include "tensor/examples/utils/safetensors.h"
 #include "tensor/tensor.h"
 #include "tensor/utils/macros.h"
-#include "perfetto/tracing/track_event.h"  // from @perfetto
 
 namespace litert::tensor::examples {
 
