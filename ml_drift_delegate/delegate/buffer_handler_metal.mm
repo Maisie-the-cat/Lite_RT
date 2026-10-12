@@ -302,7 +302,13 @@ LiteRtStatus LiteRtUnlockMetalMemory(HwMemoryInfoPtr hw_memory_info) {
   LITERT_RETURN_IF_ERROR(memory_info->lock_state != LockState::kUnlocked,
                          litert::ErrorStatusBuilder(kLiteRtStatusErrorRuntimeFailure)
                              << "The Metal memory is already unlocked.");
-  absl::Cleanup unlock = [&memory_info] { memory_info->lock_state = LockState::kUnlocked; };
+  absl::Cleanup unlock = [&memory_info] {
+    if (memory_info->host_memory != nullptr) {
+      litert_aligned_free(memory_info->host_memory);
+      memory_info->host_memory = nullptr;
+    }
+    memory_info->lock_state = LockState::kUnlocked;
+  };
 
   // Don't upload data if read only.
   if (memory_info->lock_state == LockState::kReadLocked) {
@@ -322,7 +328,12 @@ LiteRtStatus LiteRtUnlockMetalMemory(HwMemoryInfoPtr hw_memory_info) {
     ::ml_drift::TensorDescriptor desc_with_data = gpu_tensor.GetDescriptor();
     ::litert::ml_drift::ConvertDataToDescriptor(memory_info->host_memory, desc_with_data,
                                                 memory_info->tensor_type.element_type);
-    absl_status = gpu_tensor.UploadDescriptorData(desc_with_data, metal_device);
+    if (command_queue != nil) {
+      absl_status = gpu_tensor.UploadDescriptorData(desc_with_data, command_queue,
+                                                    /*wait_for_completion=*/true);
+    } else {
+      absl_status = gpu_tensor.UploadDescriptorData(desc_with_data, metal_device);
+    }
   }
   LITERT_RETURN_IF_ERROR(absl_status);
   return kLiteRtStatusOk;
