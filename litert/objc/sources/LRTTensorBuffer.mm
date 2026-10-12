@@ -59,7 +59,7 @@ bool IsMetalTextureType(LRTTensorBufferType type) {
  *
  * Messaging a nil @c environment returns nullptr as well, so this also covers a nil argument.
  */
-litert::Environment *ValidatedCppEnvironment(LRTEnvironment *environment, NSError **error) {
+litert::Environment *ValidatedCPPEnvironment(LRTEnvironment *environment, NSError **error) {
   litert::Environment *cppEnvironment = [environment cppEnvironment];
   if (cppEnvironment == nullptr) {
     LRTSetError(error, LRTErrorCodeInvalidArgument, @"Valid LRTEnvironment required");
@@ -155,7 +155,7 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
                                 elementType:(LRTElementType)elementType
                                  dimensions:(NSArray<NSNumber *> *)dimensions
                                       error:(NSError **)error {
-  litert::Environment *cppEnvironment = ValidatedCppEnvironment(environment, error);
+  litert::Environment *cppEnvironment = ValidatedCPPEnvironment(environment, error);
   if (cppEnvironment == nullptr) {
     return nil;
   }
@@ -179,12 +179,12 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
   auto bufferResult = litert::TensorBuffer::CreateManaged(
       *cppEnvironment, static_cast<litert::TensorBufferType>(bufferType), *tensorType, size);
   if (!bufferResult.HasValue()) {
-    LRTSetErrorFromCppError(error, bufferResult.Error());
+    LRTSetErrorFromCPPError(error, bufferResult.Error());
     return nil;
   }
 
   auto cppTensorBuffer = std::make_unique<litert::TensorBuffer>(std::move(bufferResult.Value()));
-  return [[LRTTensorBuffer alloc] initInternalWithCppTensorBuffer:std::move(cppTensorBuffer)];
+  return [[LRTTensorBuffer alloc] initInternalWithCPPTensorBuffer:std::move(cppTensorBuffer)];
 }
 
 + (instancetype)tensorBufferWithEnvironment:(LRTEnvironment *)environment
@@ -230,7 +230,7 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
                                 elementType:(LRTElementType)elementType
                                  dimensions:(NSArray<NSNumber *> *)dimensions
                                       error:(NSError **)error {
-  litert::Environment *cppEnvironment = ValidatedCppEnvironment(environment, error);
+  litert::Environment *cppEnvironment = ValidatedCPPEnvironment(environment, error);
   if (cppEnvironment == nullptr) {
     return nil;
   }
@@ -245,15 +245,15 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
       *cppEnvironment, *tensorType, static_cast<litert::TensorBufferType>(bufferType),
       (__bridge void *)metalMemory, sizeBytes);
   if (!bufferResult.HasValue()) {
-    LRTSetErrorFromCppError(error, bufferResult.Error());
+    LRTSetErrorFromCPPError(error, bufferResult.Error());
     return nil;
   }
 
   auto cppTensorBuffer = std::make_unique<litert::TensorBuffer>(std::move(bufferResult.Value()));
-  return [[LRTTensorBuffer alloc] initInternalWithCppTensorBuffer:std::move(cppTensorBuffer)];
+  return [[LRTTensorBuffer alloc] initInternalWithCPPTensorBuffer:std::move(cppTensorBuffer)];
 }
 
-- (instancetype)initInternalWithCppTensorBuffer:
+- (instancetype)initInternalWithCPPTensorBuffer:
     (std::unique_ptr<litert::TensorBuffer>)cppTensorBuffer {
   self = [super init];
   if (self) {
@@ -324,8 +324,7 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
 
   auto lockResult = _cppTensorBuffer->Lock(litert::TensorBuffer::LockMode::kRead);
   if (!lockResult.HasValue()) {
-    LRTSetError(error, static_cast<NSInteger>(lockResult.Error().StatusValue()),
-                @"Failed to lock tensor buffer");
+    LRTSetErrorFromCPPError(error, lockResult.Error());
     return nil;
   }
 
@@ -348,8 +347,7 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
 
   auto lockResult = _cppTensorBuffer->Lock(litert::TensorBuffer::LockMode::kWrite);
   if (!lockResult.HasValue()) {
-    LRTSetError(error, static_cast<NSInteger>(lockResult.Error().StatusValue()),
-                @"Failed to lock tensor buffer");
+    LRTSetErrorFromCPPError(error, lockResult.Error());
     return NO;
   }
 
@@ -364,9 +362,9 @@ std::optional<litert::RankedTensorType> RankedTensorTypeFromDimensions(
 
 #pragma mark - LRTTensorBuffer (Internal)
 
-+ (instancetype)tensorBufferWithCppTensorBuffer:(litert::TensorBuffer)cppTensorBuffer {
++ (instancetype)tensorBufferWithCPPTensorBuffer:(litert::TensorBuffer)cppTensorBuffer {
   auto ownedCppTensorBuffer = std::make_unique<litert::TensorBuffer>(std::move(cppTensorBuffer));
-  return [[LRTTensorBuffer alloc] initInternalWithCppTensorBuffer:std::move(ownedCppTensorBuffer)];
+  return [[LRTTensorBuffer alloc] initInternalWithCPPTensorBuffer:std::move(ownedCppTensorBuffer)];
 }
 
 - (litert::TensorBuffer *)cppTensorBuffer {
