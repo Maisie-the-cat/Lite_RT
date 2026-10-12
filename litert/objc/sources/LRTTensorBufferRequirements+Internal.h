@@ -24,7 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
  * Creates an Objective-C @c LRTTensorBufferRequirements instance from a C++
  * @c litert::TensorBufferRequirements object.
  */
-+ (nullable instancetype)requirementsWithCppRequirements:
++ (nullable instancetype)requirementsWithCPPRequirements:
                              (const litert::TensorBufferRequirements &)cppRequirements
                                                    error:(NSError **)error;
 

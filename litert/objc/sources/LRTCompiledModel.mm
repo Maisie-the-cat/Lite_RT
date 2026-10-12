@@ -37,13 +37,13 @@ namespace {
  * Helper to convert a C++ TensorBufferRequirements result into an Objective-C
  * LRTTensorBufferRequirements instance.
  */
-LRTTensorBufferRequirements *CreateObjCBufferRequirementsFromCppResult(
+LRTTensorBufferRequirements *CreateObjCBufferRequirementsFromCPPResult(
     const litert::Expected<litert::TensorBufferRequirements> &requirementsResult, NSError **error) {
   if (!requirementsResult.HasValue()) {
-    LRTSetErrorFromCppError(error, requirementsResult.Error());
+    LRTSetErrorFromCPPError(error, requirementsResult.Error());
     return nil;
   }
-  return [LRTTensorBufferRequirements requirementsWithCppRequirements:requirementsResult.Value()
+  return [LRTTensorBufferRequirements requirementsWithCPPRequirements:requirementsResult.Value()
                                                                 error:error];
 }
 
@@ -54,10 +54,10 @@ LRTTensorBufferRequirements *CreateObjCBufferRequirementsFromCppResult(
  * @param error Out-parameter populated on failure.
  * @return Array of LRTTensorBuffer instances, or nil on failure.
  */
-NSArray<LRTTensorBuffer *> *CreateObjCTensorBuffersFromCppResult(
+NSArray<LRTTensorBuffer *> *CreateObjCTensorBuffersFromCPPResult(
     litert::Expected<std::vector<litert::TensorBuffer>> &buffersResult, NSError **error) {
   if (!buffersResult.HasValue()) {
-    LRTSetErrorFromCppError(error, buffersResult.Error());
+    LRTSetErrorFromCPPError(error, buffersResult.Error());
     return nil;
   }
 
@@ -65,7 +65,7 @@ NSArray<LRTTensorBuffer *> *CreateObjCTensorBuffersFromCppResult(
       [NSMutableArray arrayWithCapacity:buffersResult.Value().size()];
   for (auto &cppTensorBuffer : buffersResult.Value()) {
     LRTTensorBuffer *tensorBuffer =
-        [LRTTensorBuffer tensorBufferWithCppTensorBuffer:std::move(cppTensorBuffer)];
+        [LRTTensorBuffer tensorBufferWithCPPTensorBuffer:std::move(cppTensorBuffer)];
     if (tensorBuffer) {
       [objcBuffers addObject:tensorBuffer];
     }
@@ -83,8 +83,7 @@ NSArray<LRTTensorBuffer *> *CreateObjCTensorBuffersFromCppResult(
  * @param error Out-parameter populated on failure.
  * @return YES on success, NO on failure.
  */
-BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
-                                     NSString *bufferKind,
+BOOL DuplicateObjCTensorBuffersToCPP(NSArray<LRTTensorBuffer *> *objcBuffers, NSString *bufferKind,
                                      std::vector<litert::TensorBuffer> &cppBuffers,
                                      NSError **error) {
   cppBuffers.reserve(objcBuffers.count);
@@ -97,7 +96,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
     }
     litert::Expected<litert::TensorBuffer> duplicateResult = cppTensorBuffer->Duplicate();
     if (!duplicateResult.HasValue()) {
-      LRTSetErrorFromCppError(error, duplicateResult.Error());
+      LRTSetErrorFromCPPError(error, duplicateResult.Error());
       return NO;
     }
     cppBuffers.push_back(std::move(duplicateResult.Value()));
@@ -135,12 +134,12 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
       *cppEnvironment, std::string(modelFilePath.UTF8String), *cppOptions);
 
   if (!createResult.HasValue()) {
-    LRTSetErrorFromCppError(error, createResult.Error());
+    LRTSetErrorFromCPPError(error, createResult.Error());
     return nil;
   }
 
   auto cppCompiledModel = std::make_unique<litert::CompiledModel>(std::move(createResult.Value()));
-  return [[LRTCompiledModel alloc] initInternalWithCppCompiledModel:std::move(cppCompiledModel)
+  return [[LRTCompiledModel alloc] initInternalWithCPPCompiledModel:std::move(cppCompiledModel)
                                                         environment:environment
                                                             options:options
                                                           modelData:nil];
@@ -173,29 +172,24 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
   auto createResult = litert::CompiledModel::Create(*cppEnvironment, bufferRef, *cppOptions);
 
   if (!createResult.HasValue()) {
-    LRTSetErrorFromCppError(error, createResult.Error());
+    LRTSetErrorFromCPPError(error, createResult.Error());
     return nil;
   }
 
   auto cppCompiledModel = std::make_unique<litert::CompiledModel>(std::move(createResult.Value()));
-  return [[LRTCompiledModel alloc] initInternalWithCppCompiledModel:std::move(cppCompiledModel)
+  return [[LRTCompiledModel alloc] initInternalWithCPPCompiledModel:std::move(cppCompiledModel)
                                                         environment:environment
                                                             options:options
                                                           modelData:ownedModelData];
 }
 
 + (NSString *)defaultSignatureKey {
-  // DefaultSignatureKey() returns a litert::StringView, which is not guaranteed to be
-  // NUL-terminated, so copy exactly the bytes it spans rather than reading from .data().
-  auto defaultKey = litert::CompiledModel::DefaultSignatureKey();
-  NSString *signatureKey = [[NSString alloc] initWithBytes:defaultKey.data()
-                                                    length:defaultKey.size()
-                                                  encoding:NSUTF8StringEncoding];
+  NSString *signatureKey = LRTStringFromCPPStringView(litert::CompiledModel::DefaultSignatureKey());
   NSAssert(signatureKey != nil, @"LiteRT default signature key is not valid UTF-8");
   return signatureKey;
 }
 
-- (instancetype)initInternalWithCppCompiledModel:
+- (instancetype)initInternalWithCPPCompiledModel:
                     (std::unique_ptr<litert::CompiledModel>)cppCompiledModel
                                      environment:(LRTEnvironment *)environment
                                          options:(LRTOptions *)options
@@ -227,7 +221,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<litert::TensorBufferRequirements> requirementsResult =
       _cppCompiledModel->GetInputBufferRequirements(signatureIndex, inputIndex);
-  return CreateObjCBufferRequirementsFromCppResult(requirementsResult, error);
+  return CreateObjCBufferRequirementsFromCPPResult(requirementsResult, error);
 }
 
 - (LRTTensorBufferRequirements *)inputBufferRequirementsForName:(NSString *)inputName
@@ -248,7 +242,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<litert::TensorBufferRequirements> requirementsResult =
       _cppCompiledModel->GetInputBufferRequirements(signatureKey.UTF8String, inputName.UTF8String);
-  return CreateObjCBufferRequirementsFromCppResult(requirementsResult, error);
+  return CreateObjCBufferRequirementsFromCPPResult(requirementsResult, error);
 }
 
 - (LRTTensorBufferRequirements *)outputBufferRequirementsAtIndex:(NSUInteger)outputIndex
@@ -266,7 +260,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<litert::TensorBufferRequirements> requirementsResult =
       _cppCompiledModel->GetOutputBufferRequirements(signatureIndex, outputIndex);
-  return CreateObjCBufferRequirementsFromCppResult(requirementsResult, error);
+  return CreateObjCBufferRequirementsFromCPPResult(requirementsResult, error);
 }
 
 - (LRTTensorBufferRequirements *)outputBufferRequirementsForName:(NSString *)outputName
@@ -288,7 +282,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
   litert::Expected<litert::TensorBufferRequirements> requirementsResult =
       _cppCompiledModel->GetOutputBufferRequirements(signatureKey.UTF8String,
                                                      outputName.UTF8String);
-  return CreateObjCBufferRequirementsFromCppResult(requirementsResult, error);
+  return CreateObjCBufferRequirementsFromCPPResult(requirementsResult, error);
 }
 
 - (NSArray<LRTTensorBuffer *> *)createInputTensorBuffersWithError:(NSError **)error {
@@ -304,7 +298,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<std::vector<litert::TensorBuffer>> buffersResult =
       _cppCompiledModel->CreateInputBuffers(signatureIndex);
-  return CreateObjCTensorBuffersFromCppResult(buffersResult, error);
+  return CreateObjCTensorBuffersFromCPPResult(buffersResult, error);
 }
 
 - (NSArray<LRTTensorBuffer *> *)createInputTensorBuffersForSignatureKey:(NSString *)signatureKey
@@ -321,7 +315,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<std::vector<litert::TensorBuffer>> buffersResult =
       _cppCompiledModel->CreateInputBuffers(signatureKey.UTF8String);
-  return CreateObjCTensorBuffersFromCppResult(buffersResult, error);
+  return CreateObjCTensorBuffersFromCPPResult(buffersResult, error);
 }
 
 - (NSArray<LRTTensorBuffer *> *)createOutputTensorBuffersWithError:(NSError **)error {
@@ -338,7 +332,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<std::vector<litert::TensorBuffer>> buffersResult =
       _cppCompiledModel->CreateOutputBuffers(signatureIndex);
-  return CreateObjCTensorBuffersFromCppResult(buffersResult, error);
+  return CreateObjCTensorBuffersFromCPPResult(buffersResult, error);
 }
 
 - (NSArray<LRTTensorBuffer *> *)createOutputTensorBuffersForSignatureKey:(NSString *)signatureKey
@@ -355,7 +349,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
 
   litert::Expected<std::vector<litert::TensorBuffer>> buffersResult =
       _cppCompiledModel->CreateOutputBuffers(signatureKey.UTF8String);
-  return CreateObjCTensorBuffersFromCppResult(buffersResult, error);
+  return CreateObjCTensorBuffersFromCPPResult(buffersResult, error);
 }
 
 - (BOOL)runWithInputs:(NSArray<LRTTensorBuffer *> *)inputs
@@ -374,19 +368,19 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
   }
 
   std::vector<litert::TensorBuffer> inputCppBuffers;
-  if (!DuplicateObjCTensorBuffersToCpp(inputs, @"input", inputCppBuffers, error)) {
+  if (!DuplicateObjCTensorBuffersToCPP(inputs, @"input", inputCppBuffers, error)) {
     return NO;
   }
 
   std::vector<litert::TensorBuffer> outputCppBuffers;
-  if (!DuplicateObjCTensorBuffersToCpp(outputs, @"output", outputCppBuffers, error)) {
+  if (!DuplicateObjCTensorBuffersToCPP(outputs, @"output", outputCppBuffers, error)) {
     return NO;
   }
 
   litert::Expected<void> runResult =
       _cppCompiledModel->Run(signatureIndex, inputCppBuffers, outputCppBuffers);
   if (!runResult.HasValue()) {
-    LRTSetErrorFromCppError(error, runResult.Error());
+    LRTSetErrorFromCPPError(error, runResult.Error());
     return NO;
   }
 
@@ -444,7 +438,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
       _cppCompiledModel->ResizeInputTensor(signatureIndex, inputIndex, cppDimensions);
 
   if (!resizeResult.HasValue()) {
-    LRTSetErrorFromCppError(error, resizeResult.Error());
+    LRTSetErrorFromCPPError(error, resizeResult.Error());
     return NO;
   }
 
@@ -487,7 +481,7 @@ BOOL DuplicateObjCTensorBuffersToCpp(NSArray<LRTTensorBuffer *> *objcBuffers,
   litert::Expected<size_t> signatureIndexResult =
       _cppCompiledModel->GetSignatureIndex(signatureKey.UTF8String);
   if (!signatureIndexResult.HasValue()) {
-    LRTSetErrorFromCppError(error, signatureIndexResult.Error());
+    LRTSetErrorFromCPPError(error, signatureIndexResult.Error());
     return nil;
   }
   return @(signatureIndexResult.Value());

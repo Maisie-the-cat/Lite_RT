@@ -24,43 +24,33 @@
 #import "third_party/odml/litert/litert/objc/sources/LRTError+Internal.h"
 #import "third_party/odml/litert/litert/objc/sources/LRTTensorBufferRequirements+Internal.h"
 
-@interface LRTTensorBufferRequirements ()
-
-- (instancetype)initWithSupportedBufferTypes:(NSArray<NSNumber *> *)supportedBufferTypes
-                                  bufferSize:(NSUInteger)bufferSize
-                                   alignment:(NSUInteger)alignment
-                                     strides:(NSArray<NSNumber *> *)strides
-    NS_DESIGNATED_INITIALIZER;
-
-@end
-
 @implementation LRTTensorBufferRequirements
 
-+ (instancetype)requirementsWithCppRequirements:
++ (instancetype)requirementsWithCPPRequirements:
                     (const litert::TensorBufferRequirements &)cppRequirements
                                           error:(NSError **)error {
   litert::Expected<std::vector<litert::TensorBufferType>> supportedTypesResult =
       cppRequirements.SupportedTypes();
   if (!supportedTypesResult.HasValue()) {
-    LRTSetErrorFromCppError(error, supportedTypesResult.Error());
+    LRTSetErrorFromCPPError(error, supportedTypesResult.Error());
     return nil;
   }
 
   litert::Expected<size_t> bufferSizeResult = cppRequirements.BufferSize();
   if (!bufferSizeResult.HasValue()) {
-    LRTSetErrorFromCppError(error, bufferSizeResult.Error());
+    LRTSetErrorFromCPPError(error, bufferSizeResult.Error());
     return nil;
   }
 
   litert::Expected<size_t> alignmentResult = cppRequirements.Alignment();
   if (!alignmentResult.HasValue()) {
-    LRTSetErrorFromCppError(error, alignmentResult.Error());
+    LRTSetErrorFromCPPError(error, alignmentResult.Error());
     return nil;
   }
 
   litert::Expected<litert::Span<const uint32_t>> stridesResult = cppRequirements.Strides();
   if (!stridesResult.HasValue()) {
-    LRTSetErrorFromCppError(error, stridesResult.Error());
+    LRTSetErrorFromCPPError(error, stridesResult.Error());
     return nil;
   }
 
@@ -96,6 +86,46 @@
     _strides = [strides copy];
   }
   return self;
+}
+
+- (BOOL)isEqual:(id)object {
+  if (self == object) {
+    return YES;
+  }
+  if (![object isKindOfClass:[LRTTensorBufferRequirements class]]) {
+    return NO;
+  }
+  return [self isEqualToRequirements:(LRTTensorBufferRequirements *)object];
+}
+
+- (NSUInteger)hash {
+  return [_supportedBufferTypes hash] ^ _bufferSize ^ (_alignment << 4) ^ [_strides hash];
+}
+
+- (NSString *)description {
+  return [NSString
+      stringWithFormat:@"<%@: %p, supportedBufferTypes=%@, bufferSize=%lu, alignment=%lu, "
+                       @"strides=%@>",
+                       NSStringFromClass([self class]), self, _supportedBufferTypes,
+                       (unsigned long)_bufferSize, (unsigned long)_alignment, _strides];
+}
+
+#pragma mark - NSCopying
+
+- (id)copyWithZone:(NSZone *)zone {
+  // LRTTensorBufferRequirements is deeply immutable, so returning self is safe.
+  return self;
+}
+
+#pragma mark - Public
+
+- (BOOL)isEqualToRequirements:(LRTTensorBufferRequirements *)otherRequirements {
+  if (!otherRequirements) {
+    return NO;
+  }
+  return _bufferSize == otherRequirements.bufferSize && _alignment == otherRequirements.alignment &&
+         [_supportedBufferTypes isEqualToArray:otherRequirements.supportedBufferTypes] &&
+         [_strides isEqualToArray:otherRequirements.strides];
 }
 
 @end
