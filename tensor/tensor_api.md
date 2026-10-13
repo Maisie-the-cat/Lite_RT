@@ -1,15 +1,16 @@
 # LiteRT Tensor API Documentation
 
 This document provides an overview of the LiteRT Tensor API, including core
-tensor manipulations, arithmetic operations, buffer management, and execution
-runners. This documentation is specific to the **LiteRT backend** and **LiteRT
-runners**.
+tensor manipulations, arithmetic operations, buffer management, backend
+lowerings, and execution runners (**LiteRT** flatbuffer/runtime backend and
+**ML Drift** direct GPU backend).
 
 ## Table of Contents
 1. [Overview](#overview)
 2. [Tensor API](#tensor-api)
     * [TensorHandle](#tensorhandle)
     * [Tensor](#tensor)
+    * [Backend Mixin Tags](#backend-mixin-tags)
     * [TensorInit](#tensorinit)
     * [Creation Functions](#creation-functions)
 3. [Buffer API](#buffer-api)
@@ -17,6 +18,8 @@ runners**.
     * [RAII Lock Management](#raii-lock-management)
     * [CPU Buffer Implementations](#cpu-buffer-implementations)
 4. [LiteRT Buffer](#litert-buffer)
+    * [LitertBuffer](#litertbuffer)
+    * [MlDriftBuffer](#mldriftbuffer)
 5. [Core Op APIs](#core-op-apis)
     * [Elementwise Operations](#elementwise-operations)
     * [Activations](#activations)
@@ -30,7 +33,12 @@ runners**.
 6. [LiteRT Runners](#litert-runners)
     * [CompiledModelRunner](#compiledmodelrunner)
     * [LitertDynamicRunner](#litertdynamicrunner)
-7. [Usage Example](#usage-example)
+7. [ML Drift Backend and Runners](#ml-drift-backend-and-runners)
+    * [AppendGpuModelBuilder](#appendgpumodelbuilder)
+    * [MlDriftModelRunner and MlDriftWebGpuModelRunner](#mldriftmodelrunner-and-mldriftwebgpumodelrunner)
+    * [CompiledMlDriftModelRunner and TraceMlDriftRunner](#compiledmldriftmodelrunner-and-tracemldriftrunner)
+    * [MlDriftModelStage](#mldriftmodelstage)
+8. [Usage Example](#usage-example)
 
 ---
 
@@ -77,6 +85,25 @@ to the underlying graph tensor representation.
 `Tensor<Mixins...>` is a template class that extends `TensorHandle` and allows
 mixing in additional functionality based on tags (e.g., backend-specific
 extensions).
+
+### Backend Mixin Tags
+
+A graph authored with `Tensor<Mixins...>` is lowered to one or more backends
+selected by its mixin tags:
+
+*   **`TfLiteMixinTag`** (`tensor/backends/tflite/arithmetic_tflite.h`):
+    Lowers operations to a TFLite flatbuffer (`ModelFactory`) for execution via
+    LiteRT's `CompiledModel`.
+*   **`MlDriftMixinTag`** (`tensor/backends/ml_drift/arithmetic_ml_drift.h`):
+    Lowers operations directly into an ML Drift `GpuModelBuilder` (`ToMlDrift`)
+    for direct GPU execution on OpenCL or WebGPU without serializing a
+    flatbuffer.
+*   **`XnnpackMixinTag`** (`tensor/backends/xnnpack/arithmetic.h`):
+    Lowers operations directly into an XNNPACK subgraph for CPU execution.
+
+Multiple tags can be combined on a single tensor type (e.g.,
+`Tensor<TfLiteMixinTag, MlDriftMixinTag>`) when the same graph definition needs
+to target more than one backend.
 
 ### TensorInit
 
@@ -149,6 +176,35 @@ runners using the high-level Tensor abstraction.
 *   Wraps `litert::TensorBuffer`.
 *   Implements `Lock()` and `LockMutable()` by duplicating the underlying
  `TensorBuffer` and locking it with appropriate modes (`kRead` or `kReadWrite`).
+
+### MlDriftBuffer
+
+Defined in `tensor/backends/ml_drift/ml_drift_buffer.h`.
+
+`MlDriftBuffer` is a `Buffer` implementation backed by OpenCL GPU memory
+(`ml_drift::cl::CLMemory`) or an `ml_drift::cl::InferenceContext` tensor
+(`ml_drift::ValueId`).
+
+#### Key Features:
+
+*   **Creation**:
+    *   `MlDriftBuffer::Create(value_id, context, queue, size_bytes)`: Attaches
+        to an existing tensor in an ML Drift `InferenceContext`.
+    *   `MlDriftBuffer::Create(context, queue, size_bytes)`: Allocates
+        standalone OpenCL device memory.
+*   **CPU Access**: Implements `Lock()` and `LockMutable()` with host buffer
+    caching and automatic upload back to the GPU when the mutable lock goes out
+    of scope.
+*   **Device Transfers**:
+    *   `cl_mem GetMemory() const` / `cl_mem GetMemoryForWriting() const`:
+        Returns the underlying OpenCL memory handle (handling `IMAGE_BUFFER`
+        storage for zero-copy aliasing checks).
+    *   `absl::Status WriteDataAsync(const void* ptr, size_t offset,
+        size_t size_bytes)`: Enqueues an asynchronous host-to-device write.
+    *   `absl::Status CopyFromAsync(const MlDriftBuffer& src,
+        size_t src_offset, size_t dst_offset, size_t size_bytes)`: Enqueues an
+        asynchronous device-to-device copy.
+    *   `absl::Status ZeroInit()`: Zero-initializes the GPU buffer.
 
 ---
 
@@ -317,6 +373,107 @@ A runner that supports models with multiple signatures and dynamic execution.
     *   `absl::StatusOr<TensorHandle> GetOutput(const std::string& signature_name, const std::string& name)`
 *   **Execution**:
     *   `absl::Status Run(const std::string& signature_name)`: Runs a specific signature.
+
+---
+
+## ML Drift Backend and Runners
+
+The ML Drift backend lowers `Tensor<MlDriftMixinTag>` graphs directly into ML
+Drift's `GpuModelBuilder` and executes them on GPU via **OpenCL** or **WebGPU**
+without an intermediate `.tflite` flatbuffer.
+
+### AppendGpuModelBuilder
+
+Defined in `tensor/backends/ml_drift/ml_drift_conversion.h`.
+
+Lowers a Tensor API graph rooted at `outputs` into an
+`ml_drift::GpuModelBuilder`:
+
+*   `absl::StatusOr<absl::flat_hash_map<graph::Tensor, ml_drift::GpuModelBuilder::TensorHandle>> AppendGpuModelBuilder(MlDriftBuildContext& ctx, std::vector<TensorHandle> outputs)`
+
+### MlDriftModelRunner and MlDriftWebGpuModelRunner
+
+Defined in:
+
+*   `tensor/runners/ml_drift/ml_drift_model_runner_base.h`
+*   `tensor/runners/ml_drift/ml_drift_cl_model_runner.h` (`MlDriftClBackend`, `MlDriftModelRunner`)
+*   `tensor/runners/ml_drift/ml_drift_webgpu_model_runner.h` (`MlDriftWebGpuBackend`, `MlDriftWebGpuModelRunner`)
+
+Template classes (`MlDriftModelRunner<ModelFunctor, Inputs, Outputs>` for OpenCL
+and `MlDriftWebGpuModelRunner<ModelFunctor, Inputs, Outputs>` for WebGPU) that
+trace a model functor over `Inputs` and `Outputs` structs, pack float and
+quantized (`kI4` / `kI8`) weights, compile the `ml_drift::GpuModel`, and execute
+inference on the GPU.
+
+#### Key Methods:
+
+*   **Constructor**: `MlDriftModelRunner(model_func, inputs, outputs,
+    float_weights, int8_weights, build_gpu_model, precision, shared_env,
+    shared_build_ctx)`
+*   `absl::Status BuildModel(...)`: Builds and initializes the GPU model.
+*   `absl::Status SetInput(absl::string_view name, absl::Span<const T> data)`:
+    Uploads host input data (`float`, `fp16_t`, `int32_t`, `uint8_t`, `int8_t`,
+    `bool`, or `std::byte`).
+*   `absl::Status SetInput(const std::string& name, MlDriftBuffer& buffer)`:
+    Binds or copies an `MlDriftBuffer` on OpenCL (zero-copy when aliasing the
+    internal tensor).
+*   `absl::Status Run()` / `Enqueue()` / `Wait()`: Executes inference on the
+    GPU queue.
+*   `absl::StatusOr<std::vector<float>> GetFloatOutput(absl::string_view name)`
+    / `GetInt32Output(absl::string_view name)`: Reads output data back to host.
+*   `absl::Status GetOutput(const std::string& name, MlDriftBuffer& buffer)`:
+    Copies or aliases output into a device `MlDriftBuffer`.
+*   `absl::StatusOr<std::unique_ptr<MlDriftBuffer>> AllocateBuffer(size_t
+    size_bytes)` / `GetInputBuffer(const std::string& name)`: Allocates or
+    wraps OpenCL device buffers.
+*   `absl::Status AddTensorsAsOutputs(...)`: Exposes intermediate graph tensors
+    as outputs for `GraphProbe` debugging.
+
+### CompiledMlDriftModelRunner and TraceMlDriftRunner
+
+Defined in:
+
+*   `tensor/runners/ml_drift/compiled_ml_drift_model_runner.h`
+*   `tensor/backends/ml_drift/trace_ml_drift_runner.h`
+
+Runners that take flat `std::vector<TensorHandle>` input and output lists (and
+integrate with `compile<Runner>(model_func, inputs...)` in
+`tensor/internal/compile.h`).
+
+#### Key Methods (`CompiledMlDriftModelRunner<Backend>`):
+
+*   **Constructor**: `CompiledMlDriftModelRunner(flat_inputs, flat_outputs,
+    precision, shared_env)`
+*   `absl::Status Prepare(...)`: Rearranges constant `kI4` weights and lowers
+    the graph into `GpuModelBuilder`.
+*   `absl::Status BuildModel(...)`: Finalizes the `GpuModel` and initializes
+    the backend `InferenceContext`.
+*   `absl::Status SetInput(const std::string& name, TensorHandle& arg)`: Binds
+    input from a `TensorHandle` backed by an `MlDriftBuffer`, `LitertBuffer`
+    (OpenCL / WebGPU), or CPU buffer.
+*   `absl::Status Run()` / `Enqueue()` / `Wait()`: Runs the compiled GPU model.
+*   `absl::Status GetOutput(const std::string& name, Buffer& buffer)` /
+    `GetOutputBuffer(const std::string& name)`: Retrieves output into a device
+    or host `Buffer`.
+
+### MlDriftModelStage
+
+Defined in `tensor/runners/ml_drift/ml_drift_model_stage.h`.
+
+`MlDriftModelStage<Backend>` (aliased as `MlDriftClModelStage` for
+`MlDriftClBackend`) adapts a `CompiledMlDriftModelRunner<Backend>` to the
+`ModelStage` interface (`tensor/runners/model_chain.h`).
+It automatically derives `HardwareBufferDescriptor`s from the flat input/output
+`TensorHandle`s and exchanges `LitertBuffer`s zero-copy with adjacent stages in
+a `ModelChain`.
+
+#### Key Methods:
+
+*   `MlDriftModelStage<Backend>::Create(name, inputs, outputs, precision, env,
+    buffer_type, litert_env)`: Compiles the graph and returns a `ModelStage`.
+*   Implements `ModelStage` (`InputNames()`, `OutputNames()`,
+    `GetInputDescriptor()`, `GetOutputDescriptor()`, `SetInputBuffer()`,
+    `SetOutputBuffer()`, `Run()`).
 
 ---
 
